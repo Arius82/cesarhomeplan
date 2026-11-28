@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { DAYS, INITIAL_TASKS, USERS, type DayKey, type UserName, type WeekTasks, type UserTheme, THEMES, ICONS, DEFAULT_USER_SETTINGS, PRESET_COLORS } from "@/lib/initial-tasks";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { triggerHaptic } from "@/lib/utils";
 import { MonthlyView, MonthlyPrintSheet, useMonthlyRoutines } from "@/components/monthly/MonthlyView";
 import { RoutineActions } from "@/components/monthly/RoutineActions";
 import { monthlyForWeek, isDone, type Routine, type WeekMonthlyItem } from "@/lib/monthly";
@@ -550,6 +551,7 @@ function Planner() {
   const addTask = (day: DayKey, text: string, targetUser: UserName = active) => {
     const trimmed = text.trim();
     if (!trimmed) return;
+    triggerHaptic("tap");
     pushHistory(targetUser, `Adicionar tarefa em ${getDayLabel(day)}`);
     applyLocal(targetUser, (s) => ({ ...s, tasks: { ...s.tasks, [day]: [...s.tasks[day], trimmed] } }));
     void trackRpc(
@@ -593,8 +595,10 @@ function Planner() {
 
   const toggleCheck = (day: DayKey, idx: number, targetUser: UserName = active) => {
     const key = `${day}-${idx}`;
+    const nextVal = !state[targetUser].checked[key];
+    triggerHaptic(nextVal ? "check" : "uncheck");
     pushHistory(targetUser, `Marcar/desmarcar em ${getDayLabel(day)}`);
-    applyLocal(targetUser, (s) => ({ ...s, checked: { ...s.checked, [key]: !s.checked[key] } }));
+    applyLocal(targetUser, (s) => ({ ...s, checked: { ...s.checked, [key]: nextVal } }));
     void trackRpc(
       supabase.rpc("planner_toggle_check", { p_name: targetUser, p_day: day, p_idx: idx }),
       { type: "toggle_check", name: targetUser, day, idx },

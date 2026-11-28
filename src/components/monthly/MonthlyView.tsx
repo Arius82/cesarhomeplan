@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { triggerHaptic } from "@/lib/utils";
 import { RoutineActions } from "./RoutineActions";
 import { type Routine, monthGrid, routineOccursOn, isDone, dateKey, MONTH_NAMES, WEEKDAY_SHORT } from "@/lib/monthly";
 
@@ -53,7 +54,9 @@ export function useMonthlyRoutines() {
   };
   const toggle = async (r: Routine, d: Date) => {
     const k = dateKey(d);
-    const completed = r.completed.includes(k) ? r.completed.filter((x) => x !== k) : [...r.completed, k];
+    const willComplete = !r.completed.includes(k);
+    triggerHaptic(willComplete ? "check" : "uncheck");
+    const completed = willComplete ? [...r.completed, k] : r.completed.filter((x) => x !== k);
     await update(r.id, { completed });
   };
   return { routines, add, update, remove, toggle };
