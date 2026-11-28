@@ -24,6 +24,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuLabel,
+} from "@/components/ui/dropdown-menu";
+import {
   Undo2,
   Printer,
   Palette,
@@ -43,6 +51,11 @@ import {
   Smartphone,
   ChevronLeft,
   ChevronRight,
+  MoreVertical,
+  Moon,
+  Sun,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 
 export const Route = createFileRoute("/")({
@@ -169,6 +182,37 @@ function Planner() {
     () => (weekRef ? monthlyForWeek(monthly.routines, active, weekRef) : [[], [], [], [], [], []]),
     [monthly.routines, active, weekRef],
   );
+
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const saved = localStorage.getItem("cesar_theme_mode");
+    if (saved) return saved === "dark";
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (isDark) {
+      document.documentElement.classList.add("dark");
+      localStorage.setItem("cesar_theme_mode", "dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+      localStorage.setItem("cesar_theme_mode", "light");
+    }
+  }, [isDark]);
+
+  const currentDayKey = useMemo<DayKey | null>(() => {
+    if (!today || weekOffset !== 0) return null;
+    const map: Record<number, DayKey> = {
+      1: "segunda",
+      2: "terca",
+      3: "quarta",
+      4: "quinta",
+      5: "sexta",
+      6: "sabado",
+    };
+    return map[today.getDay()] || null;
+  }, [today, weekOffset]);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
   const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
@@ -648,57 +692,96 @@ function Planner() {
   return (
     <div className={`min-h-screen bg-background text-foreground print-mode-${printMode}`}>
       <div className="no-print mx-auto max-w-6xl px-4 py-6">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <header className="mb-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <span
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-base font-black text-white shadow-xs"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-base font-black text-white shadow-xs shrink-0"
               style={{ backgroundColor: user.customTextColor }}
             >
               {active.charAt(0)}
             </span>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight">Cesar Home Plan</h1>
-              <p className="text-xs text-muted-foreground">Cronograma familiar de tarefas e rotinas</p>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight truncate">Cesar Home Plan</h1>
+              <p className="text-xs text-muted-foreground truncate">
+                {activeTab === "compare" ? "Comparativo da família" : `Tarefas de ${active}`}
+              </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={undo}
-              disabled={history.length === 0}
-              title={history.length > 0 ? `Desfazer: ${history[history.length - 1].label} (${history[history.length - 1].user})` : "Nada para desfazer"}
-              className="rounded-lg bg-secondary border border-border px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span>Desfazer{history.length > 0 ? ` (${history.length})` : ""}</span>
-            </button>
-            <button
-              onClick={() => setIsCustomizeOpen(true)}
-              className="rounded-lg bg-secondary border border-border px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 shadow-xs cursor-pointer flex items-center gap-1.5"
-            >
-              <Palette className="w-3.5 h-3.5" />
-              <span>Aparência</span>
-            </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Quick undo button when available */}
+            {history.length > 0 && (
+              <button
+                onClick={undo}
+                title={`Desfazer: ${history[history.length - 1].label} (${history[history.length - 1].user})`}
+                className="rounded-lg bg-secondary border border-border px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 shadow-xs cursor-pointer flex items-center gap-1.5 transition-all"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Desfazer</span>
+                <span className="text-[10px] bg-secondary-foreground/15 px-1 rounded-sm">{history.length}</span>
+              </button>
+            )}
+
+            {/* Quick print button on desktop */}
             <button
               onClick={handlePrintActive}
-              className="rounded-lg bg-primary text-primary-foreground px-3.5 py-1.5 text-xs font-semibold transition-all shadow-xs hover:bg-primary/95 cursor-pointer flex items-center gap-1.5"
+              className="hidden md:flex rounded-lg bg-secondary border border-border px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 shadow-xs cursor-pointer items-center gap-1.5"
+              title="Imprimir folha atual"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Imprimir</span>
             </button>
-            <button
-              onClick={handlePrintAll}
-              className="rounded-lg bg-secondary border border-border px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 shadow-xs cursor-pointer hidden md:flex items-center gap-1.5"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Todas (4 págs.)</span>
-            </button>
 
+            {/* Sync status chip */}
             <SyncStatusChip status={syncStatus} lastSavedAt={lastSavedAt} onClick={showSyncStatus} />
+
+            {/* Menu ⋮ com ações secundárias e configurações */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  aria-label="Mais opções e configurações"
+                  className="rounded-lg border border-border bg-card p-2 text-foreground hover:bg-muted shadow-xs cursor-pointer transition-colors"
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                  Configurações & Ações
+                </DropdownMenuLabel>
+                <DropdownMenuItem onClick={() => setIsCustomizeOpen(true)} className="cursor-pointer gap-2">
+                  <Palette className="w-4 h-4 text-primary" />
+                  <span>Personalizar cores</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setIsDark((d) => !d)} className="cursor-pointer gap-2">
+                  {isDark ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-blue-500" />}
+                  <span>{isDark ? "Modo Claro" : "Modo Escuro"}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={handlePrintActive} className="cursor-pointer gap-2">
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimir ({active})</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={handlePrintAll} className="cursor-pointer gap-2">
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimir todas (4 págs.)</span>
+                </DropdownMenuItem>
+                {history.length > 0 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={undo} className="cursor-pointer gap-2 text-destructive">
+                      <Undo2 className="w-4 h-4" />
+                      <span>Desfazer última alteração</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
 
         {/* User Navigation Tabs */}
-        <div className="mb-6 flex flex-wrap gap-1 border-b border-border">
+        <div className="mb-6 flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-border scrollbar-none">
           {USERS.map((u) => {
             const uConfig = state[u];
             const isSelected = activeTab === u;
@@ -706,14 +789,14 @@ function Planner() {
               <button
                 key={u}
                 onClick={() => setActiveTab(u)}
-                className={`-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+                className={`-mb-px border-b-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer shrink-0 rounded-t-lg ${
                   isSelected
-                    ? "border-primary text-primary"
+                    ? "border-primary text-primary bg-primary/5"
                     : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/30"
                 }`}
               >
                 <span
-                  className="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold text-white shadow-xs"
+                  className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] sm:text-[11px] font-bold text-white shadow-xs shrink-0"
                   style={{ backgroundColor: uConfig.customTextColor }}
                 >
                   {u.charAt(0)}
@@ -724,14 +807,14 @@ function Planner() {
           })}
           <button
             onClick={() => setActiveTab("compare")}
-            className={`-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+            className={`-mb-px border-b-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer shrink-0 rounded-t-lg ml-auto ${
               activeTab === "compare"
-                ? "border-primary text-primary"
+                ? "border-primary text-primary bg-primary/5"
                 : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/30"
             }`}
           >
-            <Columns2 className="w-4 h-4" />
-            <span>Comparar</span>
+            <Columns2 className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Comparar</span>
           </button>
         </div>
 
@@ -980,6 +1063,7 @@ function Planner() {
                       onEdit={(day, idx, text) => editTask(day, idx, text, splitLeftUser)}
                       customBgColor={state[splitLeftUser].customBgColor}
                       customTextColor={state[splitLeftUser].customTextColor}
+                      isToday={currentDayKey === d.key}
                     />
                   ))}
                 </div>
@@ -1012,6 +1096,7 @@ function Planner() {
                       onEdit={(day, idx, text) => editTask(day, idx, text, splitRightUser)}
                       customBgColor={state[splitRightUser].customBgColor}
                       customTextColor={state[splitRightUser].customTextColor}
+                      isToday={currentDayKey === d.key}
                     />
                   ))}
                 </div>
@@ -1067,6 +1152,7 @@ function Planner() {
                 onEdit={(day, idx, text) => editTask(day, idx, text, active)}
                 customBgColor={user.customBgColor}
                 customTextColor={user.customTextColor}
+                isToday={currentDayKey === d.key}
               />
             ))}
           </div>
@@ -1147,21 +1233,21 @@ function SyncStatusChip({
   onClick: () => void;
 }) {
   const config: Record<SyncStatus, { label: string; icon: React.ReactNode; color: string }> = {
-    idle: { label: "Sincronizado", icon: <Cloud className="w-3.5 h-3.5 text-emerald-600" />, color: "text-emerald-700 bg-emerald-50/70 border-emerald-200" },
-    saving: { label: "Salvando...", icon: <RefreshCw className="w-3.5 h-3.5 text-amber-600 animate-spin" />, color: "text-amber-700 bg-amber-50/70 border-amber-200" },
-    saved: { label: "Salvo", icon: <Check className="w-3.5 h-3.5 text-emerald-600" />, color: "text-emerald-700 bg-emerald-50/70 border-emerald-200" },
-    offline: { label: "Offline", icon: <WifiOff className="w-3.5 h-3.5 text-slate-500" />, color: "text-slate-600 bg-slate-100 border-slate-300" },
-    error: { label: "Erro de sinc.", icon: <AlertCircle className="w-3.5 h-3.5 text-rose-600" />, color: "text-rose-700 bg-rose-50/70 border-rose-200" },
+    idle: { label: "Sincronizado", icon: <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />, color: "text-emerald-700 bg-emerald-50/70 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800" },
+    saving: { label: "Salvando...", icon: <RefreshCw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 animate-spin" />, color: "text-amber-700 bg-amber-50/70 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800" },
+    saved: { label: "Salvo", icon: <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />, color: "text-emerald-700 bg-emerald-50/70 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800" },
+    offline: { label: "Offline", icon: <WifiOff className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />, color: "text-slate-600 bg-slate-100 border-slate-300 dark:bg-slate-900/60 dark:text-slate-300 dark:border-slate-700" },
+    error: { label: "Erro de sinc.", icon: <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />, color: "text-rose-700 bg-rose-50/70 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800" },
   };
   const { label, icon, color } = config[status];
   return (
     <button
       onClick={onClick}
       title={lastSavedAt ? `Última sincronização: ${lastSavedAt.toLocaleTimeString()}` : "Clique para ver o status de sincronização"}
-      className={`ml-1 hidden sm:flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-all hover:opacity-80 cursor-pointer ${color}`}
+      className={`flex items-center gap-1.5 rounded-full border px-2 sm:px-2.5 py-1 text-xs font-medium transition-all hover:opacity-80 cursor-pointer ${color}`}
     >
       {icon}
-      <span>{label}</span>
+      <span className="hidden sm:inline">{label}</span>
     </button>
   );
 }
@@ -1277,6 +1363,7 @@ function DayCard({
   onEdit,
   customBgColor,
   customTextColor,
+  isToday = false,
   monthlyItems = [],
   onToggleMonthly,
   onUpdateMonthly,
@@ -1296,89 +1383,149 @@ function DayCard({
   onEdit: (d: DayKey, i: number, t: string) => void;
   customBgColor: string;
   customTextColor: string;
+  isToday?: boolean;
 }) {
   const [text, setText] = useState("");
+  const [isCollapsed, setIsCollapsed] = useState(false);
+
+  const totalTasks = tasks.length + monthlyItems.length;
+  const completedCount =
+    tasks.filter((_, i) => !!checked[`${day}-${i}`]).length +
+    monthlyItems.filter((it) => isDone(it.routine, it.date)).length;
+  const allCompleted = totalTasks > 0 && completedCount === totalTasks;
+
   return (
-    <div className="rounded-xl border border-border bg-card p-5 shadow-sm transition-all duration-200 text-card-foreground">
-      {/* Only the header has custom background and text color */}
-      <h3 
+    <div
+      className={`rounded-xl border bg-card p-5 shadow-sm transition-all duration-200 text-card-foreground ${
+        isToday ? "border-primary/50 ring-2 ring-primary/20 shadow-md" : "border-border"
+      }`}
+    >
+      {/* Header */}
+      <div
         style={{
           backgroundColor: customBgColor,
           color: customTextColor,
-          borderColor: `${customTextColor}30`
+          borderColor: `${customTextColor}30`,
         }}
-        className="mb-4 -mx-5 -mt-5 p-3 text-center text-sm font-extrabold tracking-wider rounded-t-xl border-b"
+        className="mb-4 -mx-5 -mt-5 px-4 py-2.5 flex items-center justify-between rounded-t-xl border-b cursor-pointer select-none"
+        onClick={() => setIsCollapsed((prev) => !prev)}
+        title="Clique para recolher/expandir o dia"
       >
-        {label}
-      </h3>
-      <ul className="space-y-3 min-h-[140px]">
-        {tasks.map((t, i) => {
-          const key = `${day}-${i}`;
-          const isChecked = !!checked[key];
-          return (
-            <TaskItem
-              key={key}
-              day={day}
-              idx={i}
-              text={t}
-              isChecked={isChecked}
-              customTextColor={customTextColor}
-              onToggle={onToggle}
-              onRemove={onRemove}
-              onEdit={onEdit}
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm font-extrabold tracking-wider">{label}</h3>
+          {isToday && (
+            <span
+              className="rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider"
+              style={{ backgroundColor: `${customTextColor}25`, color: customTextColor }}
+            >
+              Hoje
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {totalTasks > 0 && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                allCompleted ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300" : "bg-black/10 dark:bg-white/10"
+              }`}
+            >
+              {allCompleted ? "✓ Concluído" : `${completedCount}/${totalTasks}`}
+            </span>
+          )}
+          <button
+            type="button"
+            className="p-0.5 opacity-70 hover:opacity-100 transition-opacity"
+            aria-label={isCollapsed ? "Expandir" : "Recolher"}
+          >
+            {isCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {!isCollapsed && (
+        <>
+          <ul className="space-y-2.5 min-h-[50px] sm:min-h-[75px]">
+            {tasks.map((t, i) => {
+              const key = `${day}-${i}`;
+              const isChecked = !!checked[key];
+              return (
+                <TaskItem
+                  key={key}
+                  day={day}
+                  idx={i}
+                  text={t}
+                  isChecked={isChecked}
+                  customTextColor={customTextColor}
+                  onToggle={onToggle}
+                  onRemove={onRemove}
+                  onEdit={onEdit}
+                />
+              );
+            })}
+            {monthlyItems.map((it) => {
+              const done = isDone(it.routine, it.date);
+              return (
+                <li
+                  key={`m-${it.routine.id}`}
+                  className="flex items-start gap-2 rounded-md border border-dashed border-border bg-muted/40 px-2 py-1.5"
+                >
+                  <input
+                    type="checkbox"
+                    checked={done}
+                    onChange={() => onToggleMonthly?.(it)}
+                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-primary"
+                    aria-label={`Concluir rotina mensal ${it.routine.title}`}
+                  />
+                  <span className={`min-w-0 flex-1 break-words text-sm italic ${done ? "line-through opacity-50" : ""}`}>
+                    {it.routine.title}
+                    <span className="ml-1.5 inline-block rounded bg-secondary px-1.5 py-0.5 text-[10px] font-bold not-italic text-secondary-foreground align-middle">
+                      📅 Mensal{it.isSunday ? " · domingo" : ""} {String(it.date.getDate()).padStart(2, "0")}/{String(it.date.getMonth() + 1).padStart(2, "0")}
+                    </span>
+                  </span>
+                  {onUpdateMonthly && onRemoveMonthly && (
+                    <RoutineActions
+                      routine={it.routine}
+                      date={it.date}
+                      onUpdate={onUpdateMonthly}
+                      onRemove={onRemoveMonthly}
+                    />
+                  )}
+                </li>
+              );
+            })}
+            {tasks.length === 0 && monthlyItems.length === 0 && (
+              <li className="text-xs opacity-50 italic flex items-center justify-center h-12">
+                Nenhuma tarefa cadastrada
+              </li>
+            )}
+          </ul>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onAdd(day, text);
+              setText("");
+            }}
+            className="mt-3 flex gap-1.5 pt-2 border-t border-border/40"
+          >
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Nova tarefa..."
+              className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring transition-all placeholder:text-muted-foreground/50 text-foreground"
             />
-          );
-        })}
-        {monthlyItems.map((it) => {
-          const done = isDone(it.routine, it.date);
-          return (
-            <li key={`m-${it.routine.id}`} className="flex items-start gap-2 rounded-md border border-dashed border-border bg-muted/40 px-2 py-1.5">
-              <input
-                type="checkbox"
-                checked={done}
-                onChange={() => onToggleMonthly?.(it)}
-                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer"
-                aria-label={`Concluir rotina mensal ${it.routine.title}`}
-              />
-              <span className={`min-w-0 flex-1 break-words text-sm italic ${done ? "line-through opacity-50" : ""}`}>
-                {it.routine.title}
-                <span className="ml-1.5 inline-block rounded bg-secondary px-1.5 py-0.5 text-[10px] font-bold not-italic text-secondary-foreground align-middle">
-                  📅 Mensal{it.isSunday ? " · domingo" : ""} {String(it.date.getDate()).padStart(2, "0")}/{String(it.date.getMonth() + 1).padStart(2, "0")}
-                </span>
-              </span>
-              {onUpdateMonthly && onRemoveMonthly && <RoutineActions routine={it.routine} date={it.date} onUpdate={onUpdateMonthly} onRemove={onRemoveMonthly} />}
-            </li>
-          );
-        })}
-        {tasks.length === 0 && monthlyItems.length === 0 && (
-          <li className="text-xs opacity-50 italic flex items-center justify-center h-20">
-            Nenhuma tarefa cadastrada
-          </li>
-        )}
-      </ul>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          onAdd(day, text);
-          setText("");
-        }}
-        className="mt-4 flex gap-1.5"
-      >
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Nova tarefa..."
-          className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring transition-all placeholder:text-muted-foreground/50 text-foreground"
-        />
-        <button
-          type="submit"
-          className="rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-sm font-semibold shadow-xs transition-all active:scale-95 hover:bg-primary/90 cursor-pointer flex items-center justify-center"
-          title="Adicionar tarefa"
-          aria-label="Adicionar tarefa"
-        >
-          <Plus className="w-4 h-4" />
-        </button>
-      </form>
+            <button
+              type="submit"
+              className="rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-sm font-semibold shadow-xs transition-all active:scale-95 hover:bg-primary/90 cursor-pointer flex items-center justify-center"
+              title="Adicionar tarefa"
+              aria-label="Adicionar tarefa"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </form>
+        </>
+      )}
     </div>
   );
 }
@@ -1406,7 +1553,7 @@ function AllUsersDayCard({
   const totalTasks = USERS.reduce((acc, u) => acc + (state[u].tasks[day]?.length || 0), 0);
 
   return (
-    <div className="rounded-xl border border-border bg-card p-5 shadow-sm transition-all duration-200 text-card-foreground flex flex-col justify-between min-h-[300px]">
+    <div className="rounded-xl border border-border bg-card p-5 shadow-sm transition-all duration-200 text-card-foreground flex flex-col justify-between min-h-[160px]">
       <div>
         <h3 className="mb-4 -mx-5 -mt-5 p-3 text-center text-sm font-extrabold tracking-wider rounded-t-xl border-b bg-secondary text-secondary-foreground">
           {label}
