@@ -179,6 +179,20 @@ function Planner() {
     const f = (d: Date) => `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
     return `${f(mon)} a ${f(sun)}`;
   }, [weekRef]);
+  const autoWeek = weekRange ? `Semana ${weekRange}` : "";
+  const weekText = (w: string) => w.trim() || autoWeek;
+  const [confirmReset, setConfirmReset] = useState(false);
+  const resetWeek = () => {
+    const u = active;
+    pushHistory(u, "Reiniciar semana");
+    const next = { ...state[u], checked: {} };
+    applyLocal(u, () => next);
+    void trackRpc(
+      supabase.from("user_planner").upsert(userToRow(u, next), { onConflict: "name" }),
+      { type: "update_meta", name: u, week: next.week },
+      "Semana reiniciada: tarefas desmarcadas"
+    );
+  };
   const weekMonthly = useMemo(
     () => (weekRef ? monthlyForWeek(monthly.routines, active, weekRef) : [[], [], [], [], [], []]),
     [monthly.routines, active, weekRef],
@@ -881,7 +895,7 @@ function Planner() {
                 <input
                   value={user.week}
                   onChange={(e) => setWeek(e.target.value)}
-                  placeholder="ex: 23/06 a 28/06"
+                  placeholder={autoWeek || "ex: Semana 23/11 a 29/11"}
                   className="rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
                 />
               </div>
@@ -1137,6 +1151,22 @@ function Planner() {
               className="h-8 px-2.5 rounded-lg border border-border text-xs font-medium cursor-pointer hover:bg-muted disabled:opacity-40 disabled:cursor-default">
               Semana atual
             </button>
+            <button onClick={() => setConfirmReset(true)}
+              className="h-8 px-2.5 rounded-lg border border-border text-xs font-medium cursor-pointer hover:bg-muted ml-auto">
+              ↺ Reiniciar semana
+            </button>
+            <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Reiniciar a semana de {active}?</AlertDialogTitle>
+                  <AlertDialogDescription>Todas as tarefas semanais de {active} serão desmarcadas. Os nomes das tarefas continuam iguais. Você pode usar Desfazer se mudar de ideia.</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                  <AlertDialogAction onClick={resetWeek}>Reiniciar</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </div>
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
             {DAYS.map((d, di) => (
@@ -1192,7 +1222,7 @@ function Planner() {
         ) : (
         <PrintSheet
           user={active}
-          week={user.week}
+          week={weekText(user.week)}
           tasks={user.tasks}
           customBgColor={user.customBgColor}
           customTextColor={user.customTextColor}
@@ -1212,7 +1242,7 @@ function Planner() {
               ) : (
               <PrintSheet
                 user={u}
-                week={uConfig.week}
+                week={weekText(uConfig.week)}
                 tasks={uConfig.tasks}
                 customBgColor={uConfig.customBgColor}
                 customTextColor={uConfig.customTextColor}
@@ -1739,7 +1769,7 @@ function PrintSheet({
               Uma casa organizada é uma casa feliz
             </div>
             <div style={{ fontSize: "9.5pt", color: "#0f172a", marginTop: "3px", fontWeight: "600" }}>
-              Semana: <span style={{ borderBottom: `1.5px solid #1e293b`, paddingBottom: "1px", minWidth: "120px", display: "inline-block", textAlign: "center" }}>{week || "________________"}</span>
+              <span style={{ borderBottom: `1.5px solid #1e293b`, paddingBottom: "1px", minWidth: "120px", display: "inline-block", textAlign: "center" }}>{week || "________________"}</span>
             </div>
           </div>
         </div>
