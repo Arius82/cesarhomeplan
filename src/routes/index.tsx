@@ -228,6 +228,22 @@ function Planner() {
     };
     return map[today.getDay()] || null;
   }, [today, weekOffset]);
+  const familyToday = useMemo(() => {
+    if (!today) return null;
+    const di = (today.getDay() + 6) % 7;
+    const dayDef = DAYS[di];
+    if (!dayDef) return null;
+    return USERS.map((u) => {
+      const s = state[u];
+      const tasks = s.tasks[dayDef.key] ?? [];
+      const items = monthlyForWeek(monthly.routines, u, today)[di] ?? [];
+      const total = tasks.length + items.length;
+      const done =
+        tasks.filter((_, i) => !!s.checked[`${dayDef.key}-${i}`]).length +
+        items.filter((it) => isDone(it.routine, it.date)).length;
+      return { user: u, color: s.customTextColor, done, total };
+    });
+  }, [today, state, monthly.routines]);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
   const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
@@ -836,6 +852,30 @@ function Planner() {
           </button>
         </div>
 
+        {familyToday && (
+          <div className="mb-6 rounded-xl border border-border bg-card p-3 shadow-xs text-card-foreground">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">Hoje na família</p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {familyToday.map((f) => {
+                const pct = f.total ? Math.round((f.done / f.total) * 100) : 0;
+                const complete = f.total > 0 && f.done === f.total;
+                return (
+                  <button key={f.user} onClick={() => { setActiveTab(f.user); setViewMode("weekly"); setWeekOffset(0); }}
+                    className="rounded-lg border border-border p-2 text-left cursor-pointer hover:bg-muted/40 transition-colors">
+                    <div className="flex items-center justify-between gap-1 text-sm font-semibold">
+                      <span className="truncate" style={{ color: f.color }}>{f.user}</span>
+                      <span className="shrink-0 text-xs">{f.total === 0 ? "—" : complete ? "✓" : `${f.done}/${f.total}`}</span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, backgroundColor: f.color }} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* PWA Installation Banner (no-print) */}
         {(showInstallBanner || showIOSNotification) && (
           <div className="mb-6 rounded-xl border border-primary/20 bg-primary/5 p-4 shadow-xs flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center animate-in fade-in duration-350 text-foreground">
@@ -1427,10 +1467,23 @@ function DayCard({
     tasks.filter((_, i) => !!checked[`${day}-${i}`]).length +
     monthlyItems.filter((it) => isDone(it.routine, it.date)).length;
   const allCompleted = totalTasks > 0 && completedCount === totalTasks;
+  const pct = totalTasks ? Math.round((completedCount / totalTasks) * 100) : 0;
+  const prevCompleted = useRef<boolean | null>(null);
+  const [celebrate, setCelebrate] = useState(false);
+  useEffect(() => {
+    if (prevCompleted.current === false && allCompleted) {
+      setCelebrate(true);
+      toast.success(`Parabéns! ${label} concluído 🎉`);
+      const t = setTimeout(() => setCelebrate(false), 1800);
+      prevCompleted.current = allCompleted;
+      return () => clearTimeout(t);
+    }
+    prevCompleted.current = allCompleted;
+  }, [allCompleted, label]);
 
   return (
     <div
-      className={`rounded-xl border bg-card p-5 shadow-sm transition-all duration-200 text-card-foreground ${
+      className={`relative rounded-xl border bg-card p-5 shadow-sm transition-all duration-200 text-card-foreground ${
         isToday ? "border-primary/50 ring-2 ring-primary/20 shadow-md" : "border-border"
       }`}
     >
@@ -1477,6 +1530,18 @@ function DayCard({
         </div>
       </div>
 
+      {totalTasks > 0 && (
+        <div className="-mt-2 mb-3 h-1.5 overflow-hidden rounded-full bg-muted" aria-label={`Progresso ${pct}%`}>
+          <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, backgroundColor: customTextColor }} />
+        </div>
+      )}
+      {celebrate && (
+        <div className="pointer-events-none relative h-0" aria-hidden="true">
+          {["🎉", "⭐", "🎊", "✨", "🌟", "🎉", "✨"].map((e, i) => (
+            <span key={i} className="confetti-pop absolute text-xl" style={{ left: `${8 + i * 13}%`, animationDelay: `${i * 70}ms` }}>{e}</span>
+          ))}
+        </div>
+      )}
       {!isCollapsed && (
         <>
           <ul className="space-y-2.5 min-h-[50px] sm:min-h-[75px]">
