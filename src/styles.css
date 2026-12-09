@@ -214,3 +214,15 @@
     display: none !important;
   }
 }
+
+@keyframes confetti-pop {
+  0% { transform: translateY(0) scale(0.4); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translateY(-70px) scale(1.2) rotate(25deg); opacity: 0; }
+}
+@utility confetti-pop {
+  animation: confetti-pop 1.4s ease-out forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .confetti-pop { animation: none; opacity: 0; }
+}
