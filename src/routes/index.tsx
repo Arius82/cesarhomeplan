@@ -578,48 +578,84 @@ function Planner() {
 
   const [pendingRemove, setPendingRemove] = useState<{ day: DayKey; idx: number; text: string; targetUser: UserName } | null>(null);
 
+  const [pendingAdd, setPendingAdd] = useState<{ day: DayKey; text: string; targetUser: UserName; days: DayKey[] } | null>(null);
+
   const addTask = (day: DayKey, text: string, targetUser: UserName = active) => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    triggerHaptic("tap");
-    pushHistory(targetUser, `Adicionar tarefa em ${getDayLabel(day)}`);
-    applyLocal(targetUser, (s) => ({ ...s, tasks: { ...s.tasks, [day]: [...s.tasks[day], trimmed] } }));
-    void trackRpc(
-      supabase.rpc("planner_add_task", { p_name: targetUser, p_day: day, p_text: trimmed }),
-      { type: "add_task", name: targetUser, day, text: trimmed },
-      "Tarefa adicionada"
-    );
+    setPendingAdd({ day, text: trimmed, targetUser, days: [day] });
   };
+
+  const confirmAddTask = (onlyThisDay = false) => {
+    if (!pendingAdd) return;
+    const { text: trimmed, targetUser, day } = pendingAdd;
+    const days = onlyThisDay ? [day] : DAYS.map((d) => d.key).filter((k) => pendingAdd.days.includes(k));
+    if (days.length === 0) return;
+    triggerHaptic("tap");
+    pushHistory(targetUser, days.length > 1 ? `Adicionar tarefa em ${days.length} dias` : `Adicionar tarefa em ${getDayLabel(day)}`);
+    applyLocal(targetUser, (s) => {
+      const tasks = { ...s.tasks };
+      days.forEach((d) => { tasks[d] = [...tasks[d], trimmed]; });
+      return { ...s, tasks };
+    });
+    days.forEach((d, i) => {
+      void trackRpc(
+        supabase.rpc("planner_add_task", { p_name: targetUser, p_day: d, p_text: trimmed }),
+        { type: "add_task", name: targetUser, day: d, text: trimmed },
+        i === days.length - 1 ? (days.length > 1 ? `Tarefa adicionada em ${days.length} dias` : "Tarefa adicionada") : undefined
+      );
+    });
+    setPendingAdd(null);
+  };
+
+  const sameTask = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const repeatedDays = pendingRemove
+    ? DAYS.filter((d) => d.key !== pendingRemove.day && state[pendingRemove.targetUser].tasks[d.key].some((t) => sameTask(t, pendingRemove.text)))
+    : [];
 
   const removeTask = (day: DayKey, idx: number, targetUser: UserName = active) => {
     const taskText = state[targetUser].tasks[day][idx] || "";
     setPendingRemove({ day, idx, text: taskText, targetUser });
   };
 
-  const confirmRemoveTask = () => {
+  const confirmRemoveTask = (all = false) => {
     if (!pendingRemove) return;
-    const { day, idx, targetUser } = pendingRemove;
-    pushHistory(targetUser, `Remover tarefa de ${getDayLabel(day)}`);
-    applyLocal(targetUser, (s) => {
-      const tasks = { ...s.tasks, [day]: s.tasks[day].filter((_, i) => i !== idx) };
-      const newChecked = {} as Record<string, boolean>;
-      Object.entries(s.checked).forEach(([k, val]) => {
-        const [dKey, iStr] = k.split("-");
-        if (dKey === day) {
-          const index = parseInt(iStr, 10);
-          if (index < idx) newChecked[k] = val;
-          else if (index > idx) newChecked[`${dKey}-${index - 1}`] = val;
-        } else {
-          newChecked[k] = val;
-        }
+    const { day, idx, targetUser, text } = pendingRemove;
+    const targets: { day: DayKey; idx: number }[] = [{ day, idx }];
+    if (all) {
+      repeatedDays.forEach((d) => {
+        const i = state[targetUser].tasks[d.key].findIndex((t) => sameTask(t, text));
+        if (i >= 0) targets.push({ day: d.key, idx: i });
       });
-      return { ...s, tasks, checked: newChecked };
+    }
+    pushHistory(targetUser, targets.length > 1 ? `Remover tarefa de ${targets.length} dias` : `Remover tarefa de ${getDayLabel(day)}`);
+    applyLocal(targetUser, (s) => {
+      let tasks = { ...s.tasks };
+      let checked = s.checked;
+      targets.forEach((t) => {
+        tasks = { ...tasks, [t.day]: tasks[t.day].filter((_, i) => i !== t.idx) };
+        const newChecked = {} as Record<string, boolean>;
+        Object.entries(checked).forEach(([k, val]) => {
+          const [dKey, iStr] = k.split("-");
+          if (dKey === t.day) {
+            const index = parseInt(iStr ?? "0", 10);
+            if (index < t.idx) newChecked[k] = val;
+            else if (index > t.idx) newChecked[`${dKey}-${index - 1}`] = val;
+          } else {
+            newChecked[k] = val;
+          }
+        });
+        checked = newChecked;
+      });
+      return { ...s, tasks, checked };
     });
-    void trackRpc(
-      supabase.rpc("planner_remove_task", { p_name: targetUser, p_day: day, p_idx: idx }),
-      { type: "remove_task", name: targetUser, day, idx },
-      "Tarefa removida"
-    );
+    targets.forEach((t, i) => {
+      void trackRpc(
+        supabase.rpc("planner_remove_task", { p_name: targetUser, p_day: t.day, p_idx: t.idx }),
+        { type: "remove_task", name: targetUser, day: t.day, idx: t.idx },
+        i === targets.length - 1 ? (targets.length > 1 ? `Tarefa removida de ${targets.length} dias` : "Tarefa removida") : undefined
+      );
+    });
     setPendingRemove(null);
   };
 
@@ -1244,14 +1280,74 @@ function Planner() {
                 Tem certeza que deseja remover a tarefa "{pendingRemove?.text}" de {pendingRemove ? getDayLabel(pendingRemove.day) : ""}?
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter>
+            {repeatedDays.length > 0 && (
+              <p className="rounded-md bg-muted px-3 py-2 text-sm">
+                🔁 Esta tarefa também está em: <strong>{repeatedDays.map((d) => getDayLabel(d.key)).join(", ")}</strong>.
+              </p>
+            )}
+            <AlertDialogFooter className="gap-2">
               <AlertDialogCancel onClick={() => setPendingRemove(null)}>Cancelar</AlertDialogCancel>
-              <AlertDialogAction onClick={confirmRemoveTask} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-                Excluir
+              <AlertDialogAction
+                onClick={() => confirmRemoveTask(false)}
+                className={repeatedDays.length > 0 ? "bg-secondary text-secondary-foreground hover:bg-secondary/80" : "bg-destructive text-destructive-foreground hover:bg-destructive/90"}
+              >
+                {repeatedDays.length > 0 ? "Só deste dia" : "Excluir"}
               </AlertDialogAction>
+              {repeatedDays.length > 0 && (
+                <AlertDialogAction onClick={() => confirmRemoveTask(true)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                  Excluir de todos ({repeatedDays.length + 1} dias)
+                </AlertDialogAction>
+              )}
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+
+        {/* Repeat-on-days dialog */}
+        <Dialog open={!!pendingAdd} onOpenChange={(open) => !open && setPendingAdd(null)}>
+          <DialogContent className="no-print max-w-md">
+            <DialogHeader>
+              <DialogTitle>Repetir em outros dias?</DialogTitle>
+              <DialogDescription>
+                "{pendingAdd?.text}" — toque nos dias em que esta tarefa também deve aparecer.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid grid-cols-3 gap-2">
+              {DAYS.map((d) => {
+                const on = !!pendingAdd?.days.includes(d.key);
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setPendingAdd((p) => p && { ...p, days: on ? p.days.filter((k) => k !== d.key) : [...p.days, d.key] })
+                    }
+                    className={`rounded-lg border px-2 py-2.5 text-xs font-bold transition-all active:scale-95 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground"}`}
+                  >
+                    {on ? "✓ " : ""}{d.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex gap-2 text-xs">
+              <button type="button" className="underline" onClick={() => setPendingAdd((p) => p && { ...p, days: DAYS.map((d) => d.key) })}>Todos os dias</button>
+              <button type="button" className="underline" onClick={() => setPendingAdd((p) => p && { ...p, days: [p.day] })}>Só o dia escolhido</button>
+            </div>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" onClick={() => confirmAddTask(true)} className="rounded-md border border-border px-4 py-2 text-sm font-semibold">
+                Só em {pendingAdd ? getDayLabel(pendingAdd.day) : ""}
+              </button>
+              <button
+                type="button"
+                disabled={!pendingAdd?.days.length}
+                onClick={() => confirmAddTask(false)}
+                className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+              >
+                Adicionar em {pendingAdd?.days.length ?? 0} {pendingAdd?.days.length === 1 ? "dia" : "dias"}
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
 
       {/* Printable Containers (Always rendered but toggle class hides/shows during printing) */}
