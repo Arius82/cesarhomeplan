@@ -167,7 +167,11 @@
     height: auto !important;
   }
 
-  .no-print {
+  .no-print,
+  [data-radix-popper-content-wrapper],
+  [role="menu"],
+  [role="dialog"],
+  [role="alertdialog"] {
     display: none !important;
   }
 

@@ -57,6 +57,7 @@ import {
   Sun,
   ChevronDown,
   ChevronUp,
+  Repeat,
 } from "lucide-react";
 
 export const Route = createFileRoute("/")({
@@ -217,6 +218,7 @@ function Planner() {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
   const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const skipNextRealtime = useRef<Record<string, number>>({});
 
@@ -546,29 +548,102 @@ function Planner() {
     });
   };
 
-  const [pendingRemove, setPendingRemove] = useState<{ day: DayKey; idx: number; text: string; targetUser: UserName } | null>(null);
+  const [pendingAdd, setPendingAdd] = useState<{
+    originDay: DayKey;
+    text: string;
+    targetUser: UserName;
+    selectedDays: DayKey[];
+  } | null>(null);
+
+  const [pendingRemove, setPendingRemove] = useState<{
+    day: DayKey;
+    idx: number;
+    text: string;
+    targetUser: UserName;
+    matchingOccurrences: { day: DayKey; idx: number }[];
+  } | null>(null);
 
   const addTask = (day: DayKey, text: string, targetUser: UserName = active) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     triggerHaptic("tap");
-    pushHistory(targetUser, `Adicionar tarefa em ${getDayLabel(day)}`);
-    applyLocal(targetUser, (s) => ({ ...s, tasks: { ...s.tasks, [day]: [...s.tasks[day], trimmed] } }));
-    void trackRpc(
-      supabase.rpc("planner_add_task", { p_name: targetUser, p_day: day, p_text: trimmed }),
-      { type: "add_task", name: targetUser, day, text: trimmed },
-      "Tarefa adicionada"
-    );
+    setPendingAdd({
+      originDay: day,
+      text: trimmed,
+      targetUser,
+      selectedDays: [day],
+    });
+  };
+
+  const confirmAddTask = (daysToAdd: DayKey[]) => {
+    if (!pendingAdd) return;
+    const trimmed = pendingAdd.text.trim();
+    const { targetUser } = pendingAdd;
+    const uniqueDays = DAYS.map((d) => d.key).filter((k) => daysToAdd.includes(k));
+    if (!trimmed || uniqueDays.length === 0) {
+      setPendingAdd(null);
+      return;
+    }
+
+    triggerHaptic("check");
+    const historyLabel =
+      uniqueDays.length === 1
+        ? `Adicionar tarefa em ${getDayLabel(uniqueDays[0])}`
+        : `Adicionar tarefa em ${uniqueDays.length} dias`;
+    pushHistory(targetUser, historyLabel);
+
+    applyLocal(targetUser, (s) => {
+      const nextTasks = { ...s.tasks };
+      for (const d of uniqueDays) {
+        nextTasks[d] = [...nextTasks[d], trimmed];
+      }
+      return { ...s, tasks: nextTasks };
+    });
+
+    setPendingAdd(null);
+
+    void (async () => {
+      for (let i = 0; i < uniqueDays.length; i++) {
+        const d = uniqueDays[i];
+        const isLast = i === uniqueDays.length - 1;
+        try {
+          await trackRpc(
+            supabase.rpc("planner_add_task", { p_name: targetUser, p_day: d, p_text: trimmed }),
+            { type: "add_task", name: targetUser, day: d, text: trimmed },
+            isLast
+              ? uniqueDays.length === 1
+                ? "Tarefa adicionada"
+                : `Tarefa adicionada em ${uniqueDays.length} dias`
+              : undefined,
+            { silent: !isLast }
+          );
+        } catch {
+          // trackRpc already handles offline queueing and error toast
+        }
+      }
+    })();
   };
 
   const removeTask = (day: DayKey, idx: number, targetUser: UserName = active) => {
     const taskText = state[targetUser].tasks[day][idx] || "";
-    setPendingRemove({ day, idx, text: taskText, targetUser });
+    const normalized = taskText.trim().toLowerCase();
+    const matchingOccurrences: { day: DayKey; idx: number }[] = [];
+    if (normalized) {
+      for (const d of DAYS) {
+        state[targetUser].tasks[d.key].forEach((t, i) => {
+          if (t.trim().toLowerCase() === normalized) {
+            matchingOccurrences.push({ day: d.key, idx: i });
+          }
+        });
+      }
+    }
+    setPendingRemove({ day, idx, text: taskText, targetUser, matchingOccurrences });
   };
 
   const confirmRemoveTask = () => {
     if (!pendingRemove) return;
     const { day, idx, targetUser } = pendingRemove;
+    triggerHaptic("uncheck");
     pushHistory(targetUser, `Remover tarefa de ${getDayLabel(day)}`);
     applyLocal(targetUser, (s) => {
       const tasks = { ...s.tasks, [day]: s.tasks[day].filter((_, i) => i !== idx) };
@@ -591,6 +666,74 @@ function Planner() {
       "Tarefa removida"
     );
     setPendingRemove(null);
+  };
+
+  const confirmRemoveAllRepeated = () => {
+    if (!pendingRemove) return;
+    const { text, targetUser, matchingOccurrences } = pendingRemove;
+    const normalized = text.trim().toLowerCase();
+    if (!normalized || matchingOccurrences.length === 0) {
+      setPendingRemove(null);
+      return;
+    }
+
+    triggerHaptic("uncheck");
+    pushHistory(targetUser, `Remover "${text}" de todos os dias`);
+
+    applyLocal(targetUser, (s) => {
+      const nextTasks = { ...s.tasks };
+      const nextChecked: Record<string, boolean> = {};
+
+      for (const d of DAYS) {
+        const survivingOldIndices: number[] = [];
+        const dayTasks: string[] = [];
+        s.tasks[d.key].forEach((t, i) => {
+          if (t.trim().toLowerCase() !== normalized) {
+            survivingOldIndices.push(i);
+            dayTasks.push(t);
+          }
+        });
+        nextTasks[d.key] = dayTasks;
+        survivingOldIndices.forEach((oldIdx, newIdx) => {
+          if (s.checked[`${d.key}-${oldIdx}`]) {
+            nextChecked[`${d.key}-${newIdx}`] = true;
+          }
+        });
+      }
+
+      return { ...s, tasks: nextTasks, checked: nextChecked };
+    });
+
+    // Group indices per day in descending order so server-side index removal stays accurate
+    const removalsDescending: { day: DayKey; idx: number }[] = [];
+    for (const d of DAYS) {
+      const dayIndices = matchingOccurrences
+        .filter((m) => m.day === d.key)
+        .map((m) => m.idx)
+        .sort((a, b) => b - a);
+      for (const i of dayIndices) {
+        removalsDescending.push({ day: d.key, idx: i });
+      }
+    }
+
+    setPendingRemove(null);
+
+    void (async () => {
+      for (let i = 0; i < removalsDescending.length; i++) {
+        const item = removalsDescending[i];
+        const isLast = i === removalsDescending.length - 1;
+        try {
+          await trackRpc(
+            supabase.rpc("planner_remove_task", { p_name: targetUser, p_day: item.day, p_idx: item.idx }),
+            { type: "remove_task", name: targetUser, day: item.day, idx: item.idx },
+            isLast ? "Todas as tarefas repetidas foram removidas" : undefined,
+            { silent: !isLast }
+          );
+        } catch {
+          // trackRpc already handles offline queueing and error toast
+        }
+      }
+    })();
   };
 
   const toggleCheck = (day: DayKey, idx: number, targetUser: UserName = active) => {
@@ -680,17 +823,19 @@ function Planner() {
   };
 
   const handlePrintActive = () => {
+    setIsMenuOpen(false);
     setPrintMode("active");
     setTimeout(() => {
       window.print();
-    }, 50);
+    }, 150);
   };
 
   const handlePrintAll = () => {
+    setIsMenuOpen(false);
     setPrintMode("all");
     setTimeout(() => {
       window.print();
-    }, 50);
+    }, 150);
   };
 
   return (
@@ -740,7 +885,7 @@ function Planner() {
             <SyncStatusChip status={syncStatus} lastSavedAt={lastSavedAt} onClick={showSyncStatus} />
 
             {/* Menu ⋮ com ações secundárias e configurações */}
-            <DropdownMenu>
+            <DropdownMenu open={isMenuOpen} onOpenChange={setIsMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <button
                   aria-label="Mais opções e configurações"
@@ -749,7 +894,7 @@ function Planner() {
                   <MoreVertical className="w-4 h-4" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuContent align="end" className="w-56 no-print">
                 <DropdownMenuLabel className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
                   Configurações & Ações
                 </DropdownMenuLabel>
@@ -863,7 +1008,7 @@ function Planner() {
 
         {/* Personalizar Dialog */}
         <Dialog open={isCustomizeOpen} onOpenChange={setIsCustomizeOpen}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent className="no-print sm:max-w-md">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base font-bold">
                 <Palette className="h-4 w-4 text-primary" />
@@ -1165,21 +1310,222 @@ function Planner() {
           </>
         )}
 
+        {/* Repeat-on-add dialog */}
+        <Dialog open={!!pendingAdd} onOpenChange={(open) => !open && setPendingAdd(null)}>
+          <DialogContent className="no-print max-w-[calc(100%-2rem)] sm:max-w-md rounded-xl">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base font-bold">
+                <Repeat className="w-4 h-4 text-primary" />
+                Deseja repetir em outros dias?
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Selecione os dias da semana em que esta tarefa deve aparecer para <strong>{pendingAdd?.targetUser}</strong>.
+              </DialogDescription>
+            </DialogHeader>
+
+            {pendingAdd && (
+              <div className="space-y-4 pt-1">
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground block mb-1">
+                    Tarefa
+                  </label>
+                  <input
+                    value={pendingAdd.text}
+                    onChange={(e) => setPendingAdd({ ...pendingAdd, text: e.target.value })}
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-medium focus:outline-none focus:ring-1 focus:ring-ring text-foreground"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      Dias da semana ({pendingAdd.selectedDays.length} {pendingAdd.selectedDays.length === 1 ? "selecionado" : "selecionados"})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingAdd({
+                            ...pendingAdd,
+                            selectedDays: DAYS.map((d) => d.key),
+                          })
+                        }
+                        className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                      >
+                        Todos os dias
+                      </button>
+                      <span className="text-muted-foreground/40">·</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingAdd({
+                            ...pendingAdd,
+                            selectedDays: [pendingAdd.originDay],
+                          })
+                        }
+                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline cursor-pointer"
+                      >
+                        Só {getDayLabel(pendingAdd.originDay).toLowerCase()}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {DAYS.map((d) => {
+                      const isSelected = pendingAdd.selectedDays.includes(d.key);
+                      const isOrigin = pendingAdd.originDay === d.key;
+                      return (
+                        <button
+                          key={d.key}
+                          type="button"
+                          onClick={() => {
+                            const exists = pendingAdd.selectedDays.includes(d.key);
+                            if (exists && pendingAdd.selectedDays.length === 1) return;
+                            const nextDays = exists
+                              ? pendingAdd.selectedDays.filter((k) => k !== d.key)
+                              : [...pendingAdd.selectedDays, d.key];
+                            setPendingAdd({ ...pendingAdd, selectedDays: nextDays });
+                          }}
+                          className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                            isSelected
+                              ? "border-primary bg-primary/10 text-primary shadow-xs"
+                              : "border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                          }`}
+                        >
+                          <span>{d.label.slice(0, 3)}</span>
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center border ${
+                              isSelected
+                                ? "bg-primary border-primary text-primary-foreground"
+                                : "border-muted-foreground/30"
+                            }`}
+                          >
+                            {isSelected && <Check className="w-3 h-3" />}
+                          </span>
+                          {isOrigin && <span className="sr-only">(dia selecionado)</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-border">
+                  <button
+                    type="button"
+                    onClick={() => setPendingAdd(null)}
+                    className="rounded-lg border border-border bg-background px-3.5 py-2 text-xs font-semibold hover:bg-muted cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  {pendingAdd.selectedDays.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => confirmAddTask([pendingAdd.originDay])}
+                      className="rounded-lg border border-border bg-secondary px-3.5 py-2 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 cursor-pointer"
+                    >
+                      Só {getDayLabel(pendingAdd.originDay)}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!pendingAdd.text.trim()}
+                    onClick={() => confirmAddTask(pendingAdd.selectedDays)}
+                    className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 cursor-pointer"
+                  >
+                    {pendingAdd.selectedDays.length === 1
+                      ? `Adicionar em ${getDayLabel(pendingAdd.selectedDays[0])}`
+                      : `Repetir em ${pendingAdd.selectedDays.length} dias`}
+                  </button>
+                </div>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
         {/* Delete confirmation dialog */}
         <AlertDialog open={!!pendingRemove} onOpenChange={(open) => !open && setPendingRemove(null)}>
-          <AlertDialogContent className="no-print">
-            <AlertDialogHeader>
-              <AlertDialogTitle>Excluir tarefa?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Tem certeza que deseja remover a tarefa "{pendingRemove?.text}" de {pendingRemove ? getDayLabel(pendingRemove.day) : ""}?
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel onClick={() => setPendingRemove(null)}>Cancelar</AlertDialogCancel>
-              <AlertDialogAction onClick={confirmRemoveTask} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-                Excluir
-              </AlertDialogAction>
-            </AlertDialogFooter>
+          <AlertDialogContent className="no-print max-w-[calc(100%-2rem)] sm:max-w-md rounded-xl">
+            {(() => {
+              const totalMatches = pendingRemove?.matchingOccurrences.length ?? 0;
+              const hasRepeats = totalMatches > 1;
+              const otherDays = pendingRemove
+                ? Array.from(
+                    new Set(
+                      pendingRemove.matchingOccurrences
+                        .filter((m) => m.day !== pendingRemove.day)
+                        .map((m) => getDayLabel(m.day))
+                    )
+                  )
+                : [];
+
+              return (
+                <>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      {hasRepeats ? "Excluir tarefa repetida?" : "Excluir tarefa?"}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription className="text-sm">
+                      {hasRepeats && pendingRemove ? (
+                        <>
+                          A tarefa <strong>“{pendingRemove.text}”</strong> também aparece em{" "}
+                          <strong>{otherDays.join(", ")}</strong>. Deseja apagar somente de{" "}
+                          <strong>{getDayLabel(pendingRemove.day)}</strong> ou excluir todas as tarefas repetidas?
+                        </>
+                      ) : (
+                        <>
+                          Tem certeza que deseja remover a tarefa <strong>“{pendingRemove?.text}”</strong> de{" "}
+                          {pendingRemove ? getDayLabel(pendingRemove.day) : ""}?
+                        </>
+                      )}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+
+                  {hasRepeats && pendingRemove && (
+                    <div className="flex flex-col gap-2.5 py-2">
+                      <button
+                        type="button"
+                        onClick={confirmRemoveTask}
+                        className="flex flex-col items-start p-3 rounded-lg border border-border hover:bg-muted/70 transition-colors text-left cursor-pointer"
+                      >
+                        <span className="text-sm font-semibold text-foreground flex items-center gap-2">
+                          <CalendarDays className="w-4 h-4 text-primary" />
+                          Apagar somente de {getDayLabel(pendingRemove.day)}
+                        </span>
+                        <span className="text-xs text-muted-foreground mt-0.5">
+                          Remove apenas deste dia. As repetições nos outros dias continuam normalmente.
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={confirmRemoveAllRepeated}
+                        className="flex flex-col items-start p-3 rounded-lg border border-destructive/20 bg-destructive/5 hover:bg-destructive/10 transition-colors text-left cursor-pointer"
+                      >
+                        <span className="text-sm font-semibold text-destructive flex items-center gap-2">
+                          <Trash2 className="w-4 h-4" />
+                          Excluir todas as tarefas repetidas ({totalMatches})
+                        </span>
+                        <span className="text-xs text-muted-foreground mt-0.5">
+                          Apaga esta tarefa de todos os dias da semana de {pendingRemove.targetUser}.
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  <AlertDialogFooter>
+                    <AlertDialogCancel onClick={() => setPendingRemove(null)}>Cancelar</AlertDialogCancel>
+                    {!hasRepeats && (
+                      <AlertDialogAction
+                        onClick={confirmRemoveTask}
+                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      >
+                        Excluir
+                      </AlertDialogAction>
+                    )}
+                  </AlertDialogFooter>
+                </>
+              );
+            })()}
           </AlertDialogContent>
         </AlertDialog>
       </div>
