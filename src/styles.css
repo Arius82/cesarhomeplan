@@ -151,7 +151,7 @@
 
   @page {
     size: A4 landscape;
-    margin: 8mm 10mm;
+    margin: 5mm 10mm;
   }
 
   html,
@@ -204,6 +204,11 @@
     display: block !important;
     width: 100% !important;
     box-sizing: border-box !important;
+  }
+
+  .weekly-print-sheet {
+    display: flex !important;
+    break-inside: avoid;
   }
 }
 

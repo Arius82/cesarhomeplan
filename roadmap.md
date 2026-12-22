@@ -1,2 +1,4 @@
 - [x] Compartilhar edição e confirmação de exclusão entre calendário e semana.
 - [x] Verificar edição de nome/data, exclusão e persistência no celular e computador.
+- [x] Ajustar automaticamente fonte e espaçamento da impressão semanal, sem cortar textos.
+- [x] Conferir uma página por pessoa na impressão individual e de toda a família.

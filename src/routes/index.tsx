@@ -2129,24 +2129,67 @@ function PrintSheet({
   customTextColor: string;
   icon: string;
 }) {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const maxTasks = Math.max(...DAYS.map((day) => tasks[day.key].length));
+  const compact = maxTasks > 7;
+
+  useEffect(() => {
+    // Measure the actual wrapped text in print layout, not a character estimate.
+    const fit = () => {
+      const sheet = sheetRef.current;
+      if (!sheet || sheet.getBoundingClientRect().width === 0) return;
+      const frames = Array.from(sheet.querySelectorAll<HTMLElement>(".print-task-frame"));
+      const lists = frames.map((frame) => frame.querySelector<HTMLElement>("ul")!);
+      for (const list of lists) list.style.zoom = "1";
+      let font = compact ? 8 : 9;
+      const applyFont = () => {
+        for (const list of lists) list.style.fontSize = `${font}pt`;
+      };
+      applyFont();
+      while (font > 6 && lists.some((list, i) => list.getBoundingClientRect().height > frames[i]!.clientHeight - 2)) {
+        font -= 0.25;
+        applyFont();
+      }
+      // Unusually large lists still keep every word on the same sheet.
+      for (const [i, list] of lists.entries()) {
+        const available = frames[i]!.clientHeight - 2;
+        if (available <= 0) continue;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const height = list.getBoundingClientRect().height;
+          if (height <= available) break;
+          list.style.zoom = String(Number(list.style.zoom) * available / height);
+        }
+      }
+    };
+    const media = window.matchMedia("print");
+    const onMedia = () => { if (media.matches) fit(); };
+    window.addEventListener("beforeprint", fit);
+    media.addEventListener("change", onMedia);
+    if (media.matches) fit();
+    return () => {
+      window.removeEventListener("beforeprint", fit);
+      media.removeEventListener("change", onMedia);
+    };
+  }, [tasks, compact]);
+
   return (
-    <div className="print-sheet-content" style={{
-      padding: "5mm",
+    <div ref={sheetRef} data-print-user={user} className="print-sheet-content weekly-print-sheet" style={{
+      padding: "4mm",
       fontFamily: "system-ui, -apple-system, sans-serif",
       color: "#0f172a",
       backgroundColor: "#ffffff",
       border: `2.5px solid #1e293b`,
       borderRadius: "12px",
-      height: "185mm",
+      height: "190mm",
       display: "flex",
       flexDirection: "column",
       justifyContent: "space-between",
       boxSizing: "border-box",
       pageBreakInside: "avoid"
     }}>
-      <div>
+      <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
         {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4mm" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: compact ? "1.5mm" : "2mm", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <span
               style={{
@@ -2186,14 +2229,14 @@ function PrintSheet({
         </div>
 
         {/* Table/Grid */}
-        <table style={{ width: "100%", height: "140mm", tableLayout: "fixed", borderCollapse: "collapse" }}>
-          <tbody>
+        <table style={{ width: "100%", flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gridTemplateRows: "repeat(2, minmax(0, 1fr))", borderCollapse: "collapse" }}>
+          <tbody style={{ display: "contents" }}>
             {[0, 3].map((rowStart) => (
-              <tr key={rowStart}>
+              <tr key={rowStart} style={{ display: "contents" }}>
                 {DAYS.slice(rowStart, rowStart + 3).map((d) => {
                   const dayTasks = tasks[d.key];
                   const displayTasks = [...dayTasks];
-                  const minTasks = 7;
+                  const minTasks = compact ? 0 : 7;
                   while (displayTasks.length < minTasks) {
                     displayTasks.push("");
                   }
@@ -2202,9 +2245,11 @@ function PrintSheet({
                     <td
                       key={d.key}
                       style={{
-                        padding: "3.5mm",
-                        width: "33.33%",
-                        height: "70mm",
+                        padding: compact ? "2mm" : "2.5mm",
+                        minWidth: 0,
+                        minHeight: 0,
+                        display: "flex",
+                        flexDirection: "column",
                         verticalAlign: "top",
                         border: `1.5px solid #475569`,
                         backgroundColor: "#ffffff",
@@ -2214,7 +2259,8 @@ function PrintSheet({
                       <div
                         style={{
                           fontWeight: "bold",
-                          fontSize: "10.5pt",
+                          fontSize: compact ? "9.5pt" : "10.5pt",
+                          flexShrink: 0,
                           color: customTextColor,
                           backgroundColor: customBgColor,
                           WebkitPrintColorAdjust: "exact",
@@ -2232,39 +2278,39 @@ function PrintSheet({
                       >
                         <span>{d.label}</span>
                       </div>
-                      <ul style={{ listStyle: "none", padding: 0, margin: 0, fontSize: "9pt", lineHeight: 1.55 }}>
+                      <div className="print-task-frame" style={{ flex: 1, minHeight: 0 }}>
+                      <ul className="print-task-list" style={{ listStyle: "none", padding: 0, margin: 0, fontSize: compact ? "8pt" : "9pt", lineHeight: 1.2 }}>
                         {displayTasks.map((t, i) => (
                           <li
                             key={i}
                             style={{
-                              marginBottom: "1.5mm",
+                              marginBottom: compact ? "0.4em" : "0.55em",
                               display: "flex",
                               alignItems: "flex-start",
                               borderBottom: t ? "none" : "1px dashed #cbd5e1",
                               paddingBottom: t ? "0" : "1.5mm",
-                              height: "5.5mm",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap"
+                              minHeight: t ? "1.2em" : "4mm",
+                              whiteSpace: "normal"
                             }}
                           >
                             <span
                               style={{
                                 display: "inline-block",
-                                width: "11px",
-                                height: "11px",
+                                width: "0.9em",
+                                height: "0.9em",
                                 border: `1.5px solid #475569`,
                                 borderRadius: "2.5px",
-                                marginRight: "6px",
-                                marginTop: "2px",
+                                marginRight: "0.5em",
+                                marginTop: "0.15em",
                                 flexShrink: 0,
                                 backgroundColor: "#ffffff"
                               }}
                             />
-                            <span style={{ color: t ? "#1a202c" : "transparent" }}>{t || "placeholder"}</span>
+                            <span style={{ color: t ? "#1a202c" : "transparent", minWidth: 0, overflowWrap: "anywhere" }}>{t || "placeholder"}</span>
                           </li>
                         ))}
                       </ul>
+                      </div>
                     </td>
                   );
                 })}
@@ -2275,7 +2321,7 @@ function PrintSheet({
       </div>
 
       {/* Footer */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "8pt", color: "#475569", borderTop: `1.5px solid #cbd5e1`, paddingTop: "2.5mm" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, marginTop: "2mm", fontSize: "8pt", color: "#475569", borderTop: `1.5px solid #cbd5e1`, paddingTop: "2.5mm" }}>
         <span>Cesar Home Plan</span>
         <div style={{ fontWeight: "600" }}>
           <span>Assinatura: ___________________________</span>
